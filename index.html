@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Verificador de carga</title>
+<style>
+  *{box-sizing:border-box}
+  body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#eef1f2;color:#1c2b26}
+  header{background:#178a52;color:#fff;padding:16px}
+  header h1{margin:0;font-size:22px}
+  header p{margin:4px 0 0;opacity:.9;font-size:14px}
+  main{max-width:860px;margin:0 auto;padding:14px}
+  section{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  h2{margin:0 0 10px;font-size:17px}
+  button{background:#178a52;color:#fff;border:0;border-radius:8px;padding:12px 16px;font-size:16px;cursor:pointer}
+  button.sec{background:#e3e9e6;color:#1c2b26}
+  button:active{transform:scale(.98)}
+  input,select{width:100%;padding:12px;border:1px solid #c4cfc9;border-radius:8px;font-size:16px;margin:4px 0 10px;background:#fff}
+  label{font-size:14px;font-weight:600}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row>*{flex:1}
+  .msg{border-radius:10px;padding:14px;font-size:17px;font-weight:700;display:none;margin-top:10px}
+  .msg.ok{display:block;background:#d9f2e2;color:#0d5c33;border:2px solid #178a52}
+  .msg.mal{display:block;background:#fde0e0;color:#8a1414;border:2px solid #c62828}
+  .msg.ojo{display:block;background:#fff3cd;color:#7a5b00;border:2px solid #e0a800}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:7px 5px;border-bottom:1px solid #e3e9e6;text-align:left;vertical-align:top}
+  .bar{height:9px;background:#e3e9e6;border-radius:5px;overflow:hidden;min-width:70px}
+  .bar i{display:block;height:100%;background:#178a52}
+  .done{color:#0d5c33;font-weight:700}
+  .falta{color:#8a1414;font-weight:700}
+  .tot{font-size:16px;font-weight:700}
+  .chk{display:flex;align-items:center;gap:8px;font-weight:600;font-size:15px;margin:6px 0 12px}
+  .chk input{width:auto;margin:0;transform:scale(1.4)}
+  details{margin-top:8px}
+  summary{cursor:pointer;font-weight:600}
+  .mini{font-size:13px;color:#5a6b63}
+</style>
+</head>
+<body>
+<header>
+  <h1>Verificador de carga</h1>
+  <p>Sube el plan, registra cada tarima y te dice si está bien o no.</p>
+</header>
+<main>
+
+<section>
+  <h2>1. Plan de carga</h2>
+  <input type="file" id="archivo" accept=".pdf">
+  <div class="row">
+    <button class="sec" id="ejemplo" type="button">Usar plan de ejemplo (folio 1328)</button>
+    <button class="sec" id="borrarPlan" type="button">Borrar plan y registros</button>
+  </div>
+  <p class="mini" id="planInfo">Todavía no hay plan cargado.</p>
+  <div id="tablaPlan"></div>
+  <details>
+    <summary>Agregar una línea a mano</summary>
+    <div class="row">
+      <div><label>Pick Up</label><input id="mPickup" placeholder="E-5780"></div>
+      <div><label>Lote</label><input id="mLote" placeholder="7454N"></div>
+    </div>
+    <div class="row">
+      <div><label>Cliente</label><input id="mCliente" placeholder="LIPMAN COMBS"></div>
+      <div><label>Producto</label><input id="mProducto" placeholder="POBLANO"></div>
+    </div>
+    <div class="row">
+      <div><label>Empaque</label><input id="mEmpaque" placeholder="GENERICA 40"></div>
+      <div><label>Cajas</label><input id="mCajas" type="number" min="1" inputmode="numeric"></div>
+      <div><label>Tarimas</label><input id="mTarimas" type="number" min="0" step="0.1" inputmode="decimal"></div>
+    </div>
+    <button class="sec" id="agregarLinea" type="button">Agregar línea</button>
+  </details>
+</section>
+
+<section>
+  <h2>2. Registrar tarima</h2>
+  <label>Línea del plan (pick up · lote · producto · empaque)</label>
+  <select id="linea"></select>
+  <label>Cajas en esta tarima</label>
+  <input id="cajas" type="number" min="1" inputmode="numeric" placeholder="Ej. 50">
+  <label class="chk"><input type="checkbox" id="misma"> Es rentarimada: va en la misma tarima anterior</label>
+  <button id="registrar" type="button" style="width:100%">Registrar y verificar</button>
+  <div class="msg" id="msg"></div>
+</section>
+
+<section>
+  <h2>3. Avance</h2>
+  <p class="tot" id="totales">Sin plan.</p>
+  <div id="tablaReg"></div>
+  <div class="row" style="margin-top:10px">
+    <button class="sec" id="deshacer" type="button">Deshacer último registro</button>
+  </div>
+</section>
+
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const EMPAQUES = ["GENERICA 40","GENERICA","NAYLEA","1/4 BUSHEL","1/2 BUSHEL","IFCO 6423","IFCO 6413","IFCO LL4314"];
+const PRODUCTOS = ["TOMATILLO SH","TOMATILLO S/H","TOMATILLO","JALAPEÑO","JALAPENO","SERRANO","POBLANO","ANAHEIM","HABANERO","TCH","TSH"];
+
+const EJEMPLO = [
+ {pickup:"E-5780",lote:"7454N",cliente:"LIPMAN COMBS",producto:"POBLANO",empaque:"GENERICA 40",cajas:300,tarimas:6},
+ {pickup:"E-5780",lote:"7457N",cliente:"LIPMAN COMBS",producto:"TOMATILLO",empaque:"NAYLEA",cajas:50,tarimas:1},
+ {pickup:"E-5780",lote:"7455N",cliente:"LIPMAN COMBS",producto:"TOMATILLO SH",empaque:"NAYLEA",cajas:500,tarimas:10},
+ {pickup:"E-5789",lote:"7447N - 40 / 7450N - 40",cliente:"HEB SA BH",producto:"JALAPEÑO",empaque:"IFCO 6423",cajas:80,tarimas:2},
+ {pickup:"E-5789",lote:"7452N - 32 / 7456N - 48",cliente:"HEB SA BH",producto:"SERRANO",empaque:"IFCO 6413",cajas:80,tarimas:1},
+ {pickup:"E-5796",lote:"7450N",cliente:"BALDOR NY",producto:"JALAPEÑO",empaque:"1/4 BUSHEL",cajas:100,tarimas:0.67},
+ {pickup:"E-5796",lote:"7450N",cliente:"BALDOR NY",producto:"JALAPEÑO",empaque:"GENERICA 40",cajas:30,tarimas:0.6},
+ {pickup:"E-5796",lote:"7456N",cliente:"BALDOR NY",producto:"SERRANO",empaque:"1/4 BUSHEL",cajas:50,tarimas:0.33},
+ {pickup:"E-5796",lote:"7456N",cliente:"BALDOR NY",producto:"SERRANO",empaque:"NAYLEA",cajas:20,tarimas:0.4},
+ {pickup:"E-5796",lote:"7455N",cliente:"BALDOR NY",producto:"TOMATILLO SH",empaque:"1/4 BUSHEL",cajas:100,tarimas:0.67},
+ {pickup:"E-5796",lote:"7455N",cliente:"BALDOR NY",producto:"TOMATILLO SH",empaque:"NAYLEA",cajas:25,tarimas:0.5},
+ {pickup:"E-5796",lote:"7455N",cliente:"BALDOR NY",producto:"TOMATILLO SH",empaque:"NAYLEA",cajas:25,tarimas:0.5},
+ {pickup:"E-5797",lote:"7454N",cliente:"IVAN BIG TREE",producto:"POBLANO",empaque:"GENERICA 40",cajas:250,tarimas:5}
+];
+
+let plan = [];
+let registros = []; // {tarima, linea, cajas}
+
+function guardar(){
+  localStorage.setItem("verificadorCarga", JSON.stringify({plan, registros}));
+}
+function cargar(){
+  try{
+    const d = JSON.parse(localStorage.getItem("verificadorCarga") || "null");
+    if(d && Array.isArray(d.plan)){ plan = d.plan; registros = d.registros || []; }
+  }catch(e){}
+}
+
+function parsePlanText(texto){
+  const lineas = texto.split(/\n/).map(s=>s.replace(/\s+/g," ").trim()).filter(Boolean);
+  const out = [];
+  const rePickup = /E-\d{3,5}/;
+  const reLote = /\d{3,5}N(?:\s*-\s*\d+)?/g;
+  for(let i=0;i<lineas.length;i++){
+    const L = lineas[i];
+    const mp = L.match(rePickup);
+    if(!mp) continue;
+    if(/PRIORIDAD|RENTARIMADO/i.test(L)) continue;
+    // empaque conocido o IFCO xxxx
+    let empaque = null, idxEmp = -1;
+    for(const e of EMPAQUES){
+      const j = L.toUpperCase().indexOf(e);
+      if(j>=0){ empaque = e; idxEmp = j; break; }
+    }
+    if(!empaque){
+      const mi = L.toUpperCase().match(/IFCO\s*[A-Z0-9]+/);
+      if(mi){ empaque = mi[0]; idxEmp = L.toUpperCase().indexOf(mi[0]); }
+    }
+    if(!empaque) continue;
+    const antes = L.slice(0, idxEmp);
+    const nums = antes.match(/\d+(?:\.\d+)?/g);
+    if(!nums) continue;
+    const cajas = parseInt(nums[nums.length-1], 10);
+    if(!cajas || cajas<=0) continue;
+    // cliente y producto: entre el pick up y las cajas
+    let resto = antes.slice(antes.indexOf(mp[0]) + mp[0].length).trim();
+    resto = resto.replace(/\d+(?:\.\d+)?\s*$/,"").trim();
+    let producto = "", cliente = resto;
+    for(const p of PRODUCTOS){
+      if(resto.toUpperCase().endsWith(p)){
+        producto = p;
+        cliente = resto.slice(0, resto.length - p.length).trim();
+        break;
+      }
+    }
+    // tarimas: numero despues de "lb. peso"; sin eso no es linea del plan
+    let tarimas = null;
+    const mt = L.match(/lb\.?\s*\d+(?:\.\d+)?\s+(\d+(?:\.\d+)?)/i);
+    if(mt) tarimas = parseFloat(mt[1]);
+    if(tarimas===null) continue;
+    // lote(s): en esta linea antes del pick up; si se parte, lineas vecinas cortas
+    let lotes = (L.slice(0, L.indexOf(mp[0])).match(reLote) || []);
+    const prev = lineas[i-1]||"", next = lineas[i+1]||"";
+    if(lotes.length===0){
+    if(!rePickup.test(prev) && prev.length<40){
+      const m = prev.match(reLote);
+      if(m) lotes = m.concat(lotes);
+    }
+    if(!rePickup.test(next) && next.length<40){
+      const m = next.match(reLote);
+      if(m) lotes = lotes.concat(m);
+      const solo = next.match(/^\d{1,3}$/);
+      if(solo && lotes.length && !/-/.test(lotes[lotes.length-1]))
+        lotes[lotes.length-1] += " - " + solo[0];
+    }
+    }
+    lotes = [...new Set(lotes.map(x=>x.replace(/\s+/g," ").trim()))];
+    out.push({
+      pickup: mp[0],
+      lote: lotes.join(" / ") || "—",
+      cliente: cliente || "—",
+      producto: producto || "—",
+      empaque: empaque,
+      cajas: cajas,
+      tarimas: tarimas
+    });
+  }
+  return out;
+}
+
+async function leerPDF(file){
+  if(!window.pdfjsLib) throw new Error("No cargó el lector de PDF. Revisa tu internet.");
+  pdfjsLib.GlobalWorkerOptions.workerSrc =
+    "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const buf = await file.arrayBuffer();
+  const pdf = await pdfjsLib.getDocument({data: buf}).promise;
+  let texto = "";
+  for(let p=1;p<=pdf.numPages;p++){
+    const page = await pdf.getPage(p);
+    const tc = await page.getTextContent();
+    const filas = new Map();
+    for(const it of tc.items){
+      const y = Math.round(it.transform[5] / 4) * 4;
+      if(!filas.has(y)) filas.set(y, []);
+      filas.get(y).push({x: it.transform[4], s: it.str});
+    }
+    const ys = [...filas.keys()].sort((a,b)=>b-a);
+    for(const y of ys){
+      texto += filas.get(y).sort((a,b)=>a.x-b.x).map(o=>o.s).join(" ") + "\n";
+    }
+  }
+  return texto;
+}
+
+function registradoLinea(i){
+  return registros.filter(r=>r.linea===i).reduce((a,r)=>a+r.cajas,0);
+}
+function mensaje(tipo, texto){
+  const m = $("msg");
+  m.className = "msg " + tipo;
+  m.textContent = texto;
+}
+
+function pintar(){
+  const sel = $("linea");
+  const antes = sel.value;
+  sel.innerHTML = "";
+  plan.forEach((l,i)=>{
+    const falta = l.cajas - registradoLinea(i);
+    const o = document.createElement("option");
+    o.value = i;
+    o.textContent = `${l.pickup} · ${l.lote} · ${l.producto} · ${l.empaque} · faltan ${falta} de ${l.cajas}`;
+    sel.appendChild(o);
+  });
+  if(antes !== "" && plan[antes]) sel.value = antes;
+
+  if(!plan.length){
+    $("planInfo").textContent = "Todavía no hay plan cargado.";
+    $("tablaPlan").innerHTML = "";
+    $("totales").textContent = "Sin plan.";
+    $("tablaReg").innerHTML = "";
+    return;
+  }
+  const totCajas = plan.reduce((a,l)=>a+l.cajas,0);
+  const totTar = plan.reduce((a,l)=>a+(l.tarimas||0),0);
+  const regCajas = registros.reduce((a,r)=>a+r.cajas,0);
+  const nTarimas = new Set(registros.map(r=>r.tarima)).size;
+  $("planInfo").textContent =
+    `Plan cargado: ${plan.length} líneas · ${totCajas.toLocaleString("es-MX")} cajas · ${Math.round(totTar)} tarimas según el plan.`;
+  $("totales").textContent =
+    `Registrado: ${regCajas.toLocaleString("es-MX")} de ${totCajas.toLocaleString("es-MX")} cajas · ${nTarimas} tarima(s) registrada(s)` +
+    (regCajas===totCajas ? " · ✅ CARGA COMPLETA" : ` · faltan ${(totCajas-regCajas).toLocaleString("es-MX")} cajas`);
+
+  let h = "<table><tr><th>Pick Up · Lote</th><th>Cliente · Producto · Empaque</th><th>Avance</th><th>Faltan</th></tr>";
+  plan.forEach((l,i)=>{
+    const reg = registradoLinea(i), falta = l.cajas - reg;
+    const pct = Math.min(100, Math.round(reg / l.cajas * 100));
+    h += `<tr><td><b>${l.pickup}</b><br>${l.lote}</td>
+      <td>${l.cliente}<br>${l.producto} · ${l.empaque}</td>
+      <td><div class="bar"><i style="width:${pct}%"></i></div>${reg}/${l.cajas}</td>
+      <td class="${falta===0?"done":"falta"}">${falta===0?"Completa ✓":falta}</td></tr>`;
+  });
+  $("tablaPlan").innerHTML = h + "</table>";
+
+  if(!registros.length){ $("tablaReg").innerHTML = "<p class='mini'>Aún no registras tarimas.</p>"; return; }
+  let r = "<table><tr><th>Tarima</th><th>Pick Up · Lote</th><th>Producto · Empaque</th><th>Cajas</th></tr>";
+  registros.forEach(x=>{
+    const l = plan[x.linea];
+    if(!l) return;
+    r += `<tr><td><b>${x.tarima}</b></td><td>${l.pickup} · ${l.lote}</td><td>${l.producto} · ${l.empaque}</td><td>${x.cajas}</td></tr>`;
+  });
+  $("tablaReg").innerHTML = r + "</table>";
+}
+
+$("archivo").addEventListener("change", async e=>{
+  const f = e.target.files[0];
+  if(!f) return;
+  mensaje("ojo","Leyendo el plan…");
+  try{
+    const texto = await leerPDF(f);
+    const lineas = parsePlanText(texto);
+    if(!lineas.length){
+      mensaje("mal","❌ No pude leer líneas del plan en ese PDF. Revisa que sea el formato de programación de carga, o agrega las líneas a mano.");
+      return;
+    }
+    plan = lineas; registros = [];
+    guardar(); pintar();
+    mensaje("ok",`✅ Plan cargado: ${plan.length} líneas. Revisa la tabla y empieza a registrar tarimas.`);
+  }catch(err){
+    mensaje("mal","❌ No pude leer el PDF: " + err.message);
+  }
+});
+
+$("ejemplo").addEventListener("click", ()=>{
+  plan = JSON.parse(JSON.stringify(EJEMPLO)); registros = [];
+  guardar(); pintar();
+  mensaje("ok","✅ Plan de ejemplo cargado (folio 1328). Registra una tarima para probar.");
+});
+
+$("borrarPlan").addEventListener("click", ()=>{
+  if(!confirm("¿Borrar el plan y todos los registros?")) return;
+  plan = []; registros = [];
+  guardar(); pintar();
+  mensaje("ojo","Plan borrado.");
+});
+
+$("agregarLinea").addEventListener("click", ()=>{
+  const cajas = parseInt($("mCajas").value,10);
+  if(!cajas || cajas<=0){ mensaje("mal","❌ Pon cuántas cajas lleva la línea."); return; }
+  plan.push({
+    pickup: $("mPickup").value.trim() || "—",
+    lote: $("mLote").value.trim() || "—",
+    cliente: $("mCliente").value.trim() || "—",
+    producto: $("mProducto").value.trim() || "—",
+    empaque: $("mEmpaque").value.trim() || "—",
+    cajas: cajas,
+    tarimas: parseFloat($("mTarimas").value) || null
+  });
+  guardar(); pintar();
+  mensaje("ok","✅ Línea agregada al plan.");
+});
+
+$("registrar").addEventListener("click", ()=>{
+  if(!plan.length){ mensaje("mal","❌ Primero sube el plan de carga."); return; }
+  const i = parseInt($("linea").value,10);
+  const l = plan[i];
+  const cajas = parseInt($("cajas").value,10);
+  if(!l){ mensaje("mal","❌ Elige una línea del plan."); return; }
+  if(!cajas || cajas<=0){ mensaje("mal","❌ Pon cuántas cajas lleva la tarima."); return; }
+  const falta = l.cajas - registradoLinea(i);
+  if(falta<=0){
+    mensaje("mal",`❌ NO ESTÁ BIEN: la línea ${l.pickup} · ${l.lote} · ${l.producto} ya está completa. No registres más de esa.`);
+    return;
+  }
+  if(cajas > falta){
+    mensaje("mal",`❌ NO ESTÁ BIEN: te pasas. De ${l.pickup} · ${l.lote} · ${l.producto} · ${l.empaque} solo faltan ${falta} cajas y quieres registrar ${cajas}.`);
+    return;
+  }
+  const misma = $("misma").checked && registros.length>0;
+  const tarima = misma ? registros[registros.length-1].tarima
+                       : (registros.length ? Math.max(...registros.map(r=>r.tarima))+1 : 1);
+  registros.push({tarima, linea:i, cajas});
+  guardar(); pintar();
+  const queda = falta - cajas;
+  const esperada = (l.tarimas && Number.isInteger(l.cajas / l.tarimas)) ? l.cajas / l.tarimas : null;
+  if(queda===0){
+    mensaje("ok",`✅ ESTÁ BIEN. Tarima ${tarima} registrada y la línea ${l.pickup} · ${l.producto} quedó completa.`);
+  }else if(esperada && cajas < esperada){
+    mensaje("ojo",`⚠️ Registrada en tarima ${tarima}, pero ojo: una tarima completa de esta línea lleva ${esperada} cajas y registraste ${cajas}. Faltan ${queda} cajas de la línea.`);
+  }else{
+    mensaje("ok",`✅ ESTÁ BIEN. Tarima ${tarima} registrada. Faltan ${queda} cajas de ${l.pickup} · ${l.producto}.`);
+  }
+  $("cajas").value = "";
+  $("misma").checked = false;
+});
+
+$("deshacer").addEventListener("click", ()=>{
+  if(!registros.length){ mensaje("ojo","No hay registros que deshacer."); return; }
+  registros.pop();
+  guardar(); pintar();
+  mensaje("ojo","Último registro deshecho.");
+});
+
+cargar();
+pintar();
+</script>
+</body>
+</html>
